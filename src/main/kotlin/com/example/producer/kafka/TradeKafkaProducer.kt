@@ -1,0 +1,87 @@
+package com.example.producer.kafka
+
+import com.example.producer.config.KafkaConfig
+import io.confluent.kafka.serializers.KafkaAvroSerializer
+import io.confluent.kafka.serializers.KafkaAvroSerializerConfig
+import mu.KotlinLogging
+import org.apache.avro.generic.GenericRecord
+import org.apache.kafka.clients.producer.KafkaProducer
+import org.apache.kafka.clients.producer.ProducerConfig
+import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.clients.producer.RecordMetadata
+import org.apache.kafka.common.serialization.StringSerializer
+import java.util.Properties
+import java.util.concurrent.atomic.AtomicLong
+
+private val logger = KotlinLogging.logger {}
+
+/**
+ * Wraps KafkaProducer with Avro serialization and basic metrics.
+ *
+ * Key design decisions:
+ * - Uses the symbol as the Kafka message key, so all trades for the same pair
+ *   land on the same partition → preserves per-symbol ordering.
+ * - Async send with callback — we don't block the WebSocket listener thread.
+ * - Tracks sent/failed counts for basic observability.
+ */
+class TradeKafkaProducer(private val config: KafkaConfig) : AutoCloseable {
+
+    private val producer: KafkaProducer<String, GenericRecord>
+    private val sentCount = AtomicLong(0)
+    private val failedCount = AtomicLong(0)
+
+    init {
+        val props = Properties().apply {
+            put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers)
+            put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer::class.java.name)
+            put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer::class.java.name)
+            put(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, config.schemaRegistryUrl)
+
+            // Durability & batching settings from config
+            put(ProducerConfig.ACKS_CONFIG, config.acks)
+            put(ProducerConfig.RETRIES_CONFIG, config.retries)
+            put(ProducerConfig.LINGER_MS_CONFIG, config.lingerMs)
+            put(ProducerConfig.BATCH_SIZE_CONFIG, config.batchSize)
+            put(ProducerConfig.COMPRESSION_TYPE_CONFIG, config.compressionType)
+
+            // Idempotent producer — prevents duplicates on retries
+            put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true)
+        }
+
+        producer = KafkaProducer(props)
+        logger.info { "Kafka producer initialized — broker: ${config.bootstrapServers}, topic: ${config.topic}" }
+    }
+
+    /**
+     * Sends a trade record to Kafka asynchronously.
+     * Uses the symbol as the key for partition affinity.
+     */
+    fun send(symbol: String, record: GenericRecord) {
+        val producerRecord = ProducerRecord(config.topic, symbol, record)
+
+        producer.send(producerRecord) { metadata: RecordMetadata?, exception: Exception? ->
+            if (exception != null) {
+                failedCount.incrementAndGet()
+                logger.error(exception) { "Failed to send trade for $symbol" }
+            } else {
+                val count = sentCount.incrementAndGet()
+                if (count % 1000 == 0L) {
+                    logger.info {
+                        "Sent $count records — latest: topic=${metadata?.topic()}, " +
+                            "partition=${metadata?.partition()}, offset=${metadata?.offset()}"
+                    }
+                }
+            }
+        }
+    }
+
+    fun getSentCount(): Long = sentCount.get()
+    fun getFailedCount(): Long = failedCount.get()
+
+    override fun close() {
+        logger.info { "Closing Kafka producer — flushing pending records..." }
+        producer.flush()
+        producer.close()
+        logger.info { "Kafka producer closed. Total sent: ${sentCount.get()}, failed: ${failedCount.get()}" }
+    }
+}
