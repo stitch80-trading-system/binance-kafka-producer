@@ -1,6 +1,6 @@
-package com.example.producer.kafka
+package com.stitch80.kafka
 
-import com.example.producer.config.KafkaConfig
+import com.stitch80.config.KafkaConfig
 import io.confluent.kafka.serializers.KafkaAvroSerializer
 import io.confluent.kafka.serializers.KafkaAvroSerializerConfig
 import mu.KotlinLogging
@@ -10,7 +10,7 @@ import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.clients.producer.RecordMetadata
 import org.apache.kafka.common.serialization.StringSerializer
-import java.util.Properties
+import java.util.*
 import java.util.concurrent.atomic.AtomicLong
 
 private val logger = KotlinLogging.logger {}
@@ -19,12 +19,12 @@ private val logger = KotlinLogging.logger {}
  * Wraps KafkaProducer with Avro serialization and basic metrics.
  *
  * Key design decisions:
- * - Uses the symbol as the Kafka message key, so all trades for the same pair
- *   land on the same partition → preserves per-symbol ordering.
+ * - Each symbol gets its own topic (raw.binance.trades.<symbol> / raw.binance.klines.<symbol>.<interval>).
+ * - Uses the symbol as the Kafka message key for partition affinity → preserves per-symbol ordering.
  * - Async send with callback — we don't block the WebSocket listener thread.
  * - Tracks sent/failed counts for basic observability.
  */
-class TradeKafkaProducer(private val config: KafkaConfig) : AutoCloseable {
+class KafkaAvroProducer(private val config: KafkaConfig) : AutoCloseable {
 
     private val producer: KafkaProducer<String, GenericRecord>
     private val sentCount = AtomicLong(0)
@@ -49,26 +49,29 @@ class TradeKafkaProducer(private val config: KafkaConfig) : AutoCloseable {
         }
 
         producer = KafkaProducer(props)
-        logger.info { "Kafka producer initialized — broker: ${config.bootstrapServers}, topic: ${config.topic}" }
+        logger.info {
+            "Kafka producer initialized — broker: ${config.bootstrapServers}, " +
+                    "trade prefix: ${config.tradeTopicPrefix}, kline prefix: ${config.klineTopicPrefix}"
+        }
     }
 
     /**
-     * Sends a trade record to Kafka asynchronously.
-     * Uses the symbol as the key for partition affinity.
+     * Sends a record to the given topic asynchronously.
+     * Uses the symbol as the key for partition affinity within a topic.
      */
-    fun send(symbol: String, record: GenericRecord) {
-        val producerRecord = ProducerRecord(config.topic, symbol, record)
+    fun send(topic: String, symbol: String, record: GenericRecord) {
+        val producerRecord = ProducerRecord(topic, symbol, record)
 
         producer.send(producerRecord) { metadata: RecordMetadata?, exception: Exception? ->
             if (exception != null) {
                 failedCount.incrementAndGet()
-                logger.error(exception) { "Failed to send trade for $symbol" }
+                logger.error(exception) { "Failed to send record for $symbol to $topic" }
             } else {
                 val count = sentCount.incrementAndGet()
                 if (count % 1000 == 0L) {
                     logger.info {
                         "Sent $count records — latest: topic=${metadata?.topic()}, " +
-                            "partition=${metadata?.partition()}, offset=${metadata?.offset()}"
+                                "partition=${metadata?.partition()}, offset=${metadata?.offset()}"
                     }
                 }
             }

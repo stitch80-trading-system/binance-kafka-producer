@@ -1,0 +1,24 @@
+{
+  "namespace": "com.example.producer.avro",
+  "type": "record",
+  "name": "KlineEvent",
+  "doc": "Binance kline/candlestick event (UTC-based interval stream)",
+  "fields": [
+    { "name": "symbol",              "type": "string", "doc": "Trading pair, e.g. BTCUSDT" },
+    { "name": "eventTime",           "type": "long",   "doc": "Binance event timestamp (ms since epoch)" },
+    { "name": "interval",            "type": "string", "doc": "Kline interval, e.g. 1m, 5m, 1h" },
+    { "name": "openTime",            "type": "long",   "doc": "Kline open time (ms since epoch)" },
+    { "name": "closeTime",           "type": "long",   "doc": "Kline close time (ms since epoch)" },
+    { "name": "open",                "type": "string", "doc": "Open price" },
+    { "name": "high",                "type": "string", "doc": "High price" },
+    { "name": "low",                 "type": "string", "doc": "Low price" },
+    { "name": "close",               "type": "string", "doc": "Close price" },
+    { "name": "baseVolume",          "type": "string", "doc": "Base asset volume" },
+    { "name": "quoteVolume",         "type": "string", "doc": "Quote asset volume" },
+    { "name": "numberOfTrades",      "type": "long",   "doc": "Number of trades in this kline" },
+    { "name": "isClosed",            "type": "boolean","doc": "Whether this kline is closed (final)" },
+    { "name": "takerBuyBaseVolume",  "type": "string", "doc": "Taker buy base asset volume" },
+    { "name": "takerBuyQuoteVolume", "type": "string", "doc": "Taker buy quote asset volume" },
+    { "name": "ingestionTime",       "type": "long",   "doc": "When our producer received this event (ms since epoch)" }
+  ]
+}

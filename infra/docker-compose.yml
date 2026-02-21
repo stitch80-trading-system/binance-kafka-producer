@@ -1,11 +1,9 @@
-version: "3.8"
-
 services:
   # ───────────────────────────────────────────
   # Kafka broker (KRaft mode — no Zookeeper!)
   # ───────────────────────────────────────────
   kafka:
-    image: bitnami/kafka:3.7
+    image: bitnamilegacy/kafka:latest
     container_name: kafka
     ports:
       - "9092:9092"       # External access (your producer)
@@ -51,39 +49,6 @@ services:
       SCHEMA_REGISTRY_HOST_NAME: schema-registry
       SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:9094
       SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
-
-  # ───────────────────────────────────────────
-  # Topic initialization (runs once and exits)
-  # ───────────────────────────────────────────
-  kafka-init:
-    image: bitnami/kafka:3.7
-    container_name: kafka-init
-    depends_on:
-      kafka:
-        condition: service_healthy
-    entrypoint: ["/bin/bash", "-c"]
-    command:
-      - |
-        echo "Creating Kafka topics..."
-        kafka-topics.sh --bootstrap-server kafka:9094 --create --if-not-exists \
-          --topic raw.binance.trades \
-          --partitions 3 \
-          --replication-factor 1 \
-          --config retention.ms=604800000 \
-          --config cleanup.policy=delete
-
-        kafka-topics.sh --bootstrap-server kafka:9094 --create --if-not-exists \
-          --topic cleaned.trades \
-          --partitions 3 \
-          --replication-factor 1
-
-        kafka-topics.sh --bootstrap-server kafka:9094 --create --if-not-exists \
-          --topic aggregated.ohlcv.1m \
-          --partitions 3 \
-          --replication-factor 1
-
-        echo "Topics created:"
-        kafka-topics.sh --bootstrap-server kafka:9094 --list
 
   # ───────────────────────────────────────────
   # Kafka UI — nice web interface at localhost:8080

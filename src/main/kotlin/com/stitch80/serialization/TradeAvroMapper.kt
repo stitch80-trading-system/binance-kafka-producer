@@ -1,6 +1,6 @@
-package com.example.producer.serialization
+package com.stitch80.serialization
 
-import com.example.producer.model.BinanceTradeEvent
+import com.stitch80.model.BinanceTradeEvent
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericData
 import org.apache.avro.generic.GenericRecord
