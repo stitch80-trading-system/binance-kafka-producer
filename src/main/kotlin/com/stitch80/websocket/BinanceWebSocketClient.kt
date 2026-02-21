@@ -76,7 +76,8 @@ class BinanceWebSocketClient(
                 logger.info {
                     "WebSocket connected — symbols: ${binanceConfig.symbols}, " +
                             "trades: ${if (binanceConfig.tradeEnabled) "enabled" else "disabled"}, " +
-                            "kline intervals: ${binanceConfig.klineIntervals.ifEmpty { listOf("none") }}"
+                            "kline intervals: ${binanceConfig.klineIntervals.ifEmpty { listOf("none") }}, " +
+                            "kline closed only: ${binanceConfig.klineClosedOnly}"
                 }
                 currentReconnectDelay = binanceConfig.reconnectDelayMs
             }
@@ -156,6 +157,11 @@ class BinanceWebSocketClient(
     private fun handleKline(root: JsonNode, ingestionTime: Long, interval: String) {
         val msg: BinanceKlineStreamMessage = objectMapper.treeToValue(root, BinanceKlineStreamMessage::class.java)
         val kline = msg.data
+
+        // When kline-closed-only = true, skip intermediate updates and only send finalized candles
+        if (binanceConfig.klineClosedOnly && !kline.kline.isClosed) {
+            return
+        }
 
         // Topic includes both symbol and interval: raw.binance.klines.btcusdt.1m
         val topic = kafkaConfig.klineTopic(kline.symbol, interval)
