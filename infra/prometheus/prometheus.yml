@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s       # How often Prometheus pulls metrics
+  evaluation_interval: 15s   # How often rules are evaluated
+
+scrape_configs:
+
+  # Scrape Prometheus itself
+  - job_name: prometheus
+    static_configs:
+      - targets: [ "localhost:9090" ]
+
+  # Scrape the Binance Kafka Producer application
+  # The app exposes /metrics on port 8085 (configurable via METRICS_PORT)
+  # When running locally (not in Docker), use host.docker.internal to reach the host machine
+  - job_name: binance-kafka-producer
+    scrape_interval: 5s
+    static_configs:
+      - targets: [ "host.docker.internal:8085" ]
+        labels:
+          app: binance-kafka-producer

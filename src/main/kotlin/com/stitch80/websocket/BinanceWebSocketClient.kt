@@ -6,6 +6,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.stitch80.config.BinanceConfig
 import com.stitch80.config.KafkaConfig
 import com.stitch80.kafka.KafkaAvroProducer
+import com.stitch80.metrics.AppMetrics
 import com.stitch80.model.BinanceKlineStreamMessage
 import com.stitch80.model.BinanceTradeStreamMessage
 import com.stitch80.serialization.KlineAvroMapper
@@ -15,8 +16,6 @@ import okhttp3.*
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-
-private val logger = KotlinLogging.logger {}
 
 /**
  * Connects to Binance combined WebSocket, deserializes trade and kline events,
@@ -38,7 +37,12 @@ class BinanceWebSocketClient(
     private val kafkaProducer: KafkaAvroProducer,
     private val tradeAvroMapper: TradeAvroMapper,
     private val klineAvroMapper: KlineAvroMapper,
+    private val metrics: AppMetrics,
 ) : AutoCloseable {
+
+    companion object {
+        private val logger = KotlinLogging.logger {}
+    }
 
     private val objectMapper: ObjectMapper = jacksonObjectMapper()
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -74,7 +78,6 @@ class BinanceWebSocketClient(
                             "trades: ${if (binanceConfig.tradeEnabled) "enabled" else "disabled"}, " +
                             "kline intervals: ${binanceConfig.klineIntervals.ifEmpty { listOf("none") }}"
                 }
-                // Reset reconnect delay on successful connection
                 currentReconnectDelay = binanceConfig.reconnectDelayMs
             }
 
@@ -109,7 +112,6 @@ class BinanceWebSocketClient(
         try {
             val ingestionTime = System.currentTimeMillis()
 
-            // Peek at the stream name without full deserialization yet
             val root: JsonNode = objectMapper.readTree(text)
             val streamName = root.get("stream")?.asText() ?: run {
                 logger.warn { "Message has no 'stream' field, skipping: ${text.take(200)}" }
@@ -128,6 +130,7 @@ class BinanceWebSocketClient(
             }
 
             val count = messageCount.incrementAndGet()
+            metrics.wsMessagesProcessed.increment()
             if (count % 5000 == 0L) {
                 logger.debug { "Processed $count messages — last stream: $streamName" }
             }
@@ -171,9 +174,9 @@ class BinanceWebSocketClient(
         }
 
         logger.info { "Reconnecting in ${currentReconnectDelay}ms..." }
+        metrics.wsReconnects.increment()
         Thread.sleep(currentReconnectDelay)
 
-        // Exponential backoff with cap
         currentReconnectDelay = (currentReconnectDelay * binanceConfig.reconnectBackoffMultiplier).toLong()
             .coerceAtMost(binanceConfig.maxReconnectDelayMs)
 

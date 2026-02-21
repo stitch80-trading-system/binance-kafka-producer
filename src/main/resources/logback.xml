@@ -5,7 +5,7 @@
         </encoder>
     </appender>
 
-    <logger name="com.example.producer" level="DEBUG"/>
+    <logger name="com.stitch80" level="DEBUG"/>
     <logger name="org.apache.kafka" level="WARN"/>
 
     <root level="INFO">

@@ -57,9 +57,15 @@ data class KafkaConfig(
         "$klineTopicPrefix.${symbol.lowercase()}.$interval"
 }
 
+data class MetricsConfig(
+    val enabled: Boolean,
+    val port: Int,
+)
+
 data class AppConfig(
     val binance: BinanceConfig,
     val kafka: KafkaConfig,
+    val metrics: MetricsConfig,
 ) {
     /**
      * Returns every Kafka topic this application will produce to,
@@ -114,7 +120,14 @@ data class AppConfig(
                 )
             }
 
-            return AppConfig(binance = binance, kafka = kafka)
+            val metrics = app.getConfig("metrics").let { m ->
+                MetricsConfig(
+                    enabled = m.getBoolean("enabled"),
+                    port = m.getInt("port"),
+                )
+            }
+
+            return AppConfig(binance = binance, kafka = kafka, metrics = metrics)
         }
     }
 }

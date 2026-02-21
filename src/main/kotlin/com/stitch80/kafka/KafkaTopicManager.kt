@@ -9,8 +9,6 @@ import org.apache.kafka.clients.admin.NewTopic
 import java.util.*
 import org.apache.kafka.common.config.TopicConfig as KafkaTopicConfig
 
-private val logger = KotlinLogging.logger {}
-
 /**
  * Ensures all required Kafka topics exist before the producer starts streaming.
  *
@@ -23,6 +21,10 @@ private val logger = KotlinLogging.logger {}
  * Topics that already exist are left untouched (no alter, no error).
  */
 class KafkaTopicManager(private val config: KafkaConfig) {
+
+    companion object {
+        private val logger = KotlinLogging.logger {}
+    }
 
     private fun buildAdminClient(): AdminClient {
         val props = Properties().apply {

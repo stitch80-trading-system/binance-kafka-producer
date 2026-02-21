@@ -3,6 +3,8 @@ package com.stitch80
 import com.stitch80.config.AppConfig
 import com.stitch80.kafka.KafkaAvroProducer
 import com.stitch80.kafka.KafkaTopicManager
+import com.stitch80.metrics.AppMetrics
+import com.stitch80.metrics.MetricsServer
 import com.stitch80.serialization.KlineAvroMapper
 import com.stitch80.serialization.TradeAvroMapper
 import com.stitch80.websocket.BinanceWebSocketClient
@@ -16,9 +18,10 @@ private val logger = KotlinLogging.logger {}
  *
  * Startup sequence:
  *   1. Load config
- *   2. Ensure all required Kafka topics exist (create missing ones)
- *   3. Start WebSocket stream
- *   4. Block until Ctrl+C / SIGTERM, then shut down gracefully
+ *   2. Start metrics server (Prometheus scrape endpoint)
+ *   3. Ensure all required Kafka topics exist (create missing ones)
+ *   4. Start WebSocket stream
+ *   5. Block until Ctrl+C / SIGTERM, then shut down gracefully
  */
 fun main() {
     logger.info { "=== Binance Kafka Producer starting ===" }
@@ -32,6 +35,17 @@ fun main() {
                 "kline topic prefix: ${config.kafka.klineTopicPrefix}"
     }
 
+    // Initialize application metrics (JVM + system + app counters)
+    val appMetrics = AppMetrics()
+
+    // Start the Prometheus HTTP server if enabled
+    val metricsServer = MetricsServer(appMetrics.registry, config.metrics.port)
+    if (config.metrics.enabled) {
+        metricsServer.start()
+    } else {
+        logger.info { "Metrics server disabled (metrics.enabled = false)" }
+    }
+
     // Ensure all required topics exist before we start producing
     val topicManager = KafkaTopicManager(config.kafka)
     topicManager.ensureTopicsExist(config.allTopics())
@@ -39,9 +53,9 @@ fun main() {
     // Initialize producer components
     val tradeAvroMapper = TradeAvroMapper()
     val klineAvroMapper = KlineAvroMapper()
-    val kafkaProducer = KafkaAvroProducer(config.kafka)
+    val kafkaProducer = KafkaAvroProducer(config.kafka, appMetrics)
     val webSocketClient = BinanceWebSocketClient(
-        config.binance, config.kafka, kafkaProducer, tradeAvroMapper, klineAvroMapper
+        config.binance, config.kafka, kafkaProducer, tradeAvroMapper, klineAvroMapper, appMetrics
     )
 
     // Latch to keep main thread alive (OkHttp WebSocket runs on its own threads)
@@ -52,6 +66,7 @@ fun main() {
         logger.info { "Shutdown signal received — cleaning up..." }
         webSocketClient.close()
         kafkaProducer.close()
+        metricsServer.close()
         shutdownLatch.countDown()
         logger.info { "=== Binance Kafka Producer stopped ===" }
     })

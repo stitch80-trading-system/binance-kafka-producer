@@ -23,6 +23,8 @@ dependencies {
     implementation(libs.kotlin.logging)
     implementation(libs.typesafe.config)
     implementation(libs.coroutines.core)
+    implementation(libs.micrometer.core)
+    implementation(libs.micrometer.prometheus)
 }
 
 kotlin {
@@ -30,7 +32,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("com.example.producer.MainKt")
+    mainClass.set("com.stitch80.MainKt")
 }
 
 avro {

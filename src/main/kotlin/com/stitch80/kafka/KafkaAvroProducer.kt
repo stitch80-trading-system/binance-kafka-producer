@@ -1,6 +1,7 @@
 package com.stitch80.kafka
 
 import com.stitch80.config.KafkaConfig
+import com.stitch80.metrics.AppMetrics
 import io.confluent.kafka.serializers.KafkaAvroSerializer
 import io.confluent.kafka.serializers.KafkaAvroSerializerConfig
 import mu.KotlinLogging
@@ -13,8 +14,6 @@ import org.apache.kafka.common.serialization.StringSerializer
 import java.util.*
 import java.util.concurrent.atomic.AtomicLong
 
-private val logger = KotlinLogging.logger {}
-
 /**
  * Wraps KafkaProducer with Avro serialization and basic metrics.
  *
@@ -22,9 +21,16 @@ private val logger = KotlinLogging.logger {}
  * - Each symbol gets its own topic (raw.binance.trades.<symbol> / raw.binance.klines.<symbol>.<interval>).
  * - Uses the symbol as the Kafka message key for partition affinity → preserves per-symbol ordering.
  * - Async send with callback — we don't block the WebSocket listener thread.
- * - Tracks sent/failed counts for basic observability.
+ * - Tracks sent/failed counts for basic observability via Micrometer counters.
  */
-class KafkaAvroProducer(private val config: KafkaConfig) : AutoCloseable {
+class KafkaAvroProducer(
+    private val config: KafkaConfig,
+    private val metrics: AppMetrics,
+) : AutoCloseable {
+
+    companion object {
+        private val logger = KotlinLogging.logger {}
+    }
 
     private val producer: KafkaProducer<String, GenericRecord>
     private val sentCount = AtomicLong(0)
@@ -65,9 +71,11 @@ class KafkaAvroProducer(private val config: KafkaConfig) : AutoCloseable {
         producer.send(producerRecord) { metadata: RecordMetadata?, exception: Exception? ->
             if (exception != null) {
                 failedCount.incrementAndGet()
+                metrics.kafkaRecordsFailed.increment()
                 logger.error(exception) { "Failed to send record for $symbol to $topic" }
             } else {
                 val count = sentCount.incrementAndGet()
+                metrics.kafkaRecordsSent.increment()
                 if (count % 1000 == 0L) {
                     logger.info {
                         "Sent $count records — latest: topic=${metadata?.topic()}, " +
