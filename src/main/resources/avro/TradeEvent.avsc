@@ -1,17 +1,57 @@
 {
-  "namespace": "com.example.producer.avro",
+  "namespace": "com.stitch80.producer.avro",
   "type": "record",
   "name": "TradeEvent",
   "fields": [
-    { "name": "tradeId",        "type": "long",   "doc": "Binance trade ID" },
-    { "name": "symbol",         "type": "string", "doc": "Trading pair, e.g. BTCUSDT" },
-    { "name": "price",          "type": "string", "doc": "Trade price as string to preserve precision" },
-    { "name": "quantity",       "type": "string", "doc": "Trade quantity" },
-    { "name": "buyerOrderId",   "type": "long",   "doc": "Buyer order ID" },
-    { "name": "sellerOrderId",  "type": "long",   "doc": "Seller order ID" },
-    { "name": "eventTime",      "type": "long",   "doc": "Binance event timestamp (ms since epoch)" },
-    { "name": "tradeTime",      "type": "long",   "doc": "Actual trade timestamp (ms since epoch)" },
-    { "name": "isBuyerMaker",   "type": "boolean","doc": "Was the buyer the maker?" },
-    { "name": "ingestionTime",  "type": "long",   "doc": "When our producer received this event (ms since epoch)" }
+    {
+      "name": "tradeId",
+      "type": "long",
+      "doc": "Binance trade ID"
+    },
+    {
+      "name": "symbol",
+      "type": "string",
+      "doc": "Trading pair, e.g. BTCUSDT"
+    },
+    {
+      "name": "price",
+      "type": "string",
+      "doc": "Trade price as string to preserve precision"
+    },
+    {
+      "name": "quantity",
+      "type": "string",
+      "doc": "Trade quantity"
+    },
+    {
+      "name": "buyerOrderId",
+      "type": "long",
+      "doc": "Buyer order ID"
+    },
+    {
+      "name": "sellerOrderId",
+      "type": "long",
+      "doc": "Seller order ID"
+    },
+    {
+      "name": "eventTime",
+      "type": "long",
+      "doc": "Binance event timestamp (ms since epoch)"
+    },
+    {
+      "name": "tradeTime",
+      "type": "long",
+      "doc": "Actual trade timestamp (ms since epoch)"
+    },
+    {
+      "name": "isBuyerMaker",
+      "type": "boolean",
+      "doc": "Was the buyer the maker?"
+    },
+    {
+      "name": "ingestionTime",
+      "type": "long",
+      "doc": "When our producer received this event (ms since epoch)"
+    }
   ]
 }

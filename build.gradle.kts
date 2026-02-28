@@ -4,7 +4,7 @@ plugins {
     application
 }
 
-group = "com.example"
+group = "com.stitch80"
 version = "1.0.1-SNAPSHOT"
 
 repositories {
