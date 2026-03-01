@@ -59,8 +59,9 @@ class KafkaTopicManager(private val config: KafkaConfig) {
             var failCount = 0
             for (topicName in missing) {
                 try {
-                    results.values()[topicName]?.get()
+                    val future = results.values()[topicName]
                         ?: throw IllegalStateException("No result returned for topic '$topicName'")
+                    future.get() // blocks until created; throws on failure (returns Void/null on success)
                     logger.info { "Created topic '$topicName'" }
                     successCount++
                 } catch (e: Exception) {
