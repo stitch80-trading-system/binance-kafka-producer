@@ -7,6 +7,7 @@ import com.stitch80.metrics.AppMetrics
 import com.stitch80.metrics.MetricsServer
 import com.stitch80.serialization.KlineAvroMapper
 import com.stitch80.serialization.TradeAvroMapper
+import com.stitch80.warmup.WarmupService
 import com.stitch80.websocket.BinanceWebSocketClient
 import mu.KotlinLogging
 import java.util.concurrent.CountDownLatch
@@ -20,8 +21,9 @@ private val logger = KotlinLogging.logger {}
  *   1. Load config
  *   2. Start metrics server (Prometheus scrape endpoint)
  *   3. Ensure all required Kafka topics exist (create missing ones)
- *   4. Start WebSocket stream
- *   5. Block until Ctrl+C / SIGTERM, then shut down gracefully
+ *   4. Warmup (if enabled): pre-load historical klines from Binance REST API
+ *   5. Start WebSocket stream
+ *   6. Block until Ctrl+C / SIGTERM, then shut down gracefully
  */
 fun main() {
     logger.info { "=== Binance Kafka Producer starting ===" }
@@ -54,6 +56,17 @@ fun main() {
     val tradeAvroMapper = TradeAvroMapper()
     val klineAvroMapper = KlineAvroMapper()
     val kafkaProducer = KafkaAvroProducer(config.kafka, appMetrics)
+
+    // Warmup phase: pre-load historical candles from Binance REST API
+    // so downstream indicators are not cold when WebSocket starts.
+    // Runs synchronously — completes and flushes before WebSocket connects.
+    if (config.warmup.enabled) {
+        logger.info { "Starting warmup phase..." }
+        WarmupService(config.warmup, config.kafka, kafkaProducer, klineAvroMapper, appMetrics)
+            .execute(config.binance.symbols, config.binance.klineIntervals)
+        logger.info { "Warmup complete. Starting WebSocket..." }
+    }
+
     val webSocketClient = BinanceWebSocketClient(
         config.binance, config.kafka, kafkaProducer, tradeAvroMapper, klineAvroMapper, appMetrics
     )

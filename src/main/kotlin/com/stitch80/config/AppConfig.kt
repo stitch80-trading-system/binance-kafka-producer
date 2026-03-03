@@ -63,10 +63,25 @@ data class MetricsConfig(
     val port: Int,
 )
 
+/**
+ * Warmup configuration for pre-loading historical candles from Binance REST API
+ * before starting the WebSocket connection. Seeds indicator state in the
+ * downstream processing-core so indicators are not cold on startup.
+ */
+data class WarmupConfig(
+    val enabled: Boolean,
+    val startOffset: String,
+    val restBaseUrl: String,
+    val klinesPath: String,
+    val batchSize: Int,
+    val requestDelayMs: Long,
+)
+
 data class AppConfig(
     val binance: BinanceConfig,
     val kafka: KafkaConfig,
     val metrics: MetricsConfig,
+    val warmup: WarmupConfig,
 ) {
     /**
      * Returns every Kafka topic this application will produce to,
@@ -129,7 +144,18 @@ data class AppConfig(
                 )
             }
 
-            return AppConfig(binance = binance, kafka = kafka, metrics = metrics)
+            val warmup = app.getConfig("warmup").let { w ->
+                WarmupConfig(
+                    enabled = w.getBoolean("enabled"),
+                    startOffset = w.getString("start-offset"),
+                    restBaseUrl = w.getString("rest-base-url"),
+                    klinesPath = w.getString("klines-path"),
+                    batchSize = w.getInt("batch-size"),
+                    requestDelayMs = w.getLong("request-delay-ms"),
+                )
+            }
+
+            return AppConfig(binance = binance, kafka = kafka, metrics = metrics, warmup = warmup)
         }
     }
 }

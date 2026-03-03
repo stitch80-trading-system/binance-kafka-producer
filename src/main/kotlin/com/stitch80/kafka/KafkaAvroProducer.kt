@@ -10,6 +10,7 @@ import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.clients.producer.RecordMetadata
+import org.apache.kafka.common.header.Headers
 import org.apache.kafka.common.serialization.StringSerializer
 import java.util.*
 import java.util.concurrent.atomic.AtomicLong
@@ -64,9 +65,15 @@ class KafkaAvroProducer(
     /**
      * Sends a record to the given topic asynchronously.
      * Uses the symbol as the key for partition affinity within a topic.
+     *
+     * @param headers optional Kafka headers to attach to the record (e.g. warmup reset marker)
      */
-    fun send(topic: String, symbol: String, record: GenericRecord) {
-        val producerRecord = ProducerRecord(topic, symbol, record)
+    fun send(topic: String, symbol: String, record: GenericRecord, headers: Headers? = null) {
+        val producerRecord = if (headers != null) {
+            ProducerRecord(topic, null, null, symbol, record, headers)
+        } else {
+            ProducerRecord(topic, symbol, record)
+        }
 
         producer.send(producerRecord) { metadata: RecordMetadata?, exception: Exception? ->
             if (exception != null) {
@@ -84,6 +91,16 @@ class KafkaAvroProducer(
                 }
             }
         }
+    }
+
+    /**
+     * Flushes all buffered records to the broker.
+     * Blocks until all pending sends complete.
+     * Used by WarmupService to ensure all historical records are written before WebSocket starts.
+     */
+    fun flush() {
+        logger.info { "Flushing Kafka producer — ${sentCount.get()} records sent so far..." }
+        producer.flush()
     }
 
     fun getSentCount(): Long = sentCount.get()
