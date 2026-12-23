@@ -4,6 +4,7 @@ import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 
 data class BinanceConfig(
+    val market: Market,
     val baseUrl: String,
     val symbols: List<String>,
     val tradeEnabled: Boolean,
@@ -12,15 +13,16 @@ data class BinanceConfig(
     val reconnectDelayMs: Long,
     val maxReconnectDelayMs: Long,
     val reconnectBackoffMultiplier: Double,
+    val stableConnectionMs: Long,
 ) {
     /**
      * Builds the full WebSocket URL for all enabled streams.
      * Trade streams are included only when tradeEnabled = true.
      * Kline streams are included for each configured interval (empty list = none).
-     * Example: wss://stream.binance.com:9443/stream?streams=btcusdt@trade/btcusdt@kline_1m/btcusdt@kline_5m/...
+     * Example: wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade/btcusdt@kline_1m/...
      */
     fun buildWebSocketUrl(): String {
-        val tradeStreams = if (tradeEnabled) symbols.map { "${it}@trade" } else emptyList()
+        val tradeStreams = if (tradeEnabled) symbols.map { "${it}@${market.tradeStream}" } else emptyList()
         val klineStreams = symbols.flatMap { symbol ->
             klineIntervals.map { interval -> "${symbol}@kline_${interval}" }
         }
@@ -75,6 +77,10 @@ data class WarmupConfig(
     val klinesPath: String,
     val batchSize: Int,
     val requestDelayMs: Long,
+    val maxAttempts: Int,
+    val retryDelayMs: Long,
+    val maxRetryAfterMs: Long,
+    val closeMarginMs: Long,
 )
 
 data class AppConfig(
@@ -97,13 +103,15 @@ data class AppConfig(
     }
 
     companion object {
-        fun load(): AppConfig {
-            val config: Config = ConfigFactory.load()
+        fun load(config: Config = ConfigFactory.load()): AppConfig {
             val app = config.getConfig("app")
+
+            val market = Market.fromConfigName(app.getString("binance.market"))
 
             val binance = app.getConfig("binance").let { b ->
                 BinanceConfig(
-                    baseUrl = b.getString("base-url"),
+                    market = market,
+                    baseUrl = b.getStringOr("base-url", market.webSocketBaseUrl),
                     symbols = b.getStringList("symbols"),
                     tradeEnabled = b.getBoolean("trade-enabled"),
                     klineIntervals = b.getStringList("kline-intervals"),
@@ -111,6 +119,7 @@ data class AppConfig(
                     reconnectDelayMs = b.getLong("reconnect-delay-ms"),
                     maxReconnectDelayMs = b.getLong("max-reconnect-delay-ms"),
                     reconnectBackoffMultiplier = b.getDouble("reconnect-backoff-multiplier"),
+                    stableConnectionMs = b.getLong("stable-connection-ms"),
                 )
             }
 
@@ -148,14 +157,21 @@ data class AppConfig(
                 WarmupConfig(
                     enabled = w.getBoolean("enabled"),
                     startOffset = w.getString("start-offset"),
-                    restBaseUrl = w.getString("rest-base-url"),
-                    klinesPath = w.getString("klines-path"),
+                    restBaseUrl = w.getStringOr("rest-base-url", market.restBaseUrl),
+                    klinesPath = w.getStringOr("klines-path", market.klinesPath),
                     batchSize = w.getInt("batch-size"),
                     requestDelayMs = w.getLong("request-delay-ms"),
+                    maxAttempts = w.getInt("max-attempts"),
+                    retryDelayMs = w.getLong("retry-delay-ms"),
+                    maxRetryAfterMs = w.getLong("max-retry-after-ms"),
+                    closeMarginMs = w.getLong("close-margin-ms"),
                 )
             }
 
             return AppConfig(binance = binance, kafka = kafka, metrics = metrics, warmup = warmup)
         }
+
+        private fun Config.getStringOr(path: String, default: String): String =
+            if (hasPath(path)) getString(path) else default
     }
 }

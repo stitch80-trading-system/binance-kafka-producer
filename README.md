@@ -21,8 +21,8 @@ This is the **ingestion layer** of a larger real-time data engineering pipeline.
 
 ```mermaid
 flowchart LR
-    R[Binance spot REST] -- "warmup: /api/v3/klines" --> A[Producer]
-    W[Binance spot WebSocket] -- "combined stream" --> A
+    R[Binance USDT-M futures REST] -- "warmup and gap backfill: /fapi/v1/klines" --> A[Producer]
+    W[Binance USDT-M futures WebSocket] -- "combined stream" --> A
     A -- "Avro" --> K[(Kafka)]
     A -. schema .-> SR[Schema Registry]
     K -- "raw.binance.klines.*" --> P[Processing core]
@@ -32,7 +32,10 @@ flowchart LR
 ## Features
 
 - **Kline and trade streams** on one combined WebSocket connection (trades are off by default)
+- **USDT-M perpetual futures by default**, the market the historical loader reads; spot is a setting
 - **REST warmup** — loads recent candles before streaming so downstream indicators are not cold
+- **Gap backfill** — on every connection, candles that closed while disconnected are fetched over
+  REST first; within one run of the process, no closed candle is published twice or out of order
 - **Per-symbol Kafka topics** — `raw.binance.klines.btcusdt.1h`, `raw.binance.trades.btcusdt`
 - **Closed-candle filtering** — by default only finalized candles are sent
 - **Topic provisioning** — missing topics are created on startup
@@ -82,7 +85,7 @@ The application will:
 1. Start a Prometheus metrics endpoint on port `8085`
 2. Create any missing Kafka topics
 3. Load historical klines from the Binance REST API (150 days by default)
-4. Connect to the Binance WebSocket and stream
+4. Connect to the Binance WebSocket, backfill the candles missed since the last published one, and stream
 
 ### 3. Verify and monitor
 
@@ -102,7 +105,7 @@ in `devops/docker` stops the infrastructure.
 ./gradlew build
 ```
 
-The repository has no automated tests; CI only checks that it builds.
+The build runs the unit tests, which need no network or Kafka. CI runs the same command.
 
 ## Configuration
 
@@ -112,11 +115,31 @@ All config is in `src/main/resources/application.conf`.
 
 | Setting                     | Default                             | Description                                             |
 |-----------------------------|-------------------------------------|---------------------------------------------------------|
-| `binance.base-url`          | `wss://stream.binance.com:9443/stream` | Combined stream endpoint                             |
+| `binance.market`            | `usdm-futures`                      | `usdm-futures` or `spot` (env `BINANCE_MARKET`)          |
+| `binance.base-url`          | from `binance.market`               | Override of the combined stream endpoint                |
 | `binance.symbols`           | `["btcusdt", "ethusdt", "solusdt"]` | Trading pairs to subscribe to (lowercase)               |
 | `binance.trade-enabled`     | `false`                             | Set `true` to enable trade streams                      |
 | `binance.kline-intervals`   | `[1h, 4h, 1d]`                      | Kline intervals; set `[]` to disable klines             |
 | `binance.kline-closed-only` | `true`                              | Only send finalized candles (skip intermediate updates) |
+
+The market selects the endpoints:
+
+| `binance.market` | WebSocket                                 | REST klines                             | Trade stream |
+|------------------|-------------------------------------------|-----------------------------------------|--------------|
+| `usdm-futures`   | `wss://fstream.binance.com/market/stream` | `https://fapi.binance.com/fapi/v1/klines` | `@aggTrade`  |
+| `spot`           | `wss://stream.binance.com:9443/stream`    | `https://api.binance.com/api/v3/klines`   | `@trade`     |
+
+On futures, a trade record is an aggregate trade (fills with the same price and taking side,
+aggregated every 100 ms):
+`tradeId` is the aggregate trade ID, and `buyerOrderId` and `sellerOrderId` are `-1` because the
+stream does not carry them.
+
+Reconnects use `binance.reconnect-delay-ms`, `binance.max-reconnect-delay-ms` and
+`binance.reconnect-backoff-multiplier`; a failing gap backfill is retried with the same delays
+until it succeeds, and closed candles of that symbol and interval are held back meanwhile. The
+delay returns to its initial value only after a connection that lasted
+`binance.stable-connection-ms` (`60000`). A closed stream candle that skips the next expected one
+also triggers a backfill before it is published, as does a forming candle that skips it.
 
 ### Warmup
 
@@ -124,12 +147,23 @@ All config is in `src/main/resources/application.conf`.
 |----------------------------------------------------|---------------------------|-----------------------------------------------|
 | `WARMUP_ENABLED`                                   | `true`                    | Load history before streaming                 |
 | `WARMUP_START_OFFSET`                              | `150d`                    | Days back (`30d`) or an ISO timestamp         |
-| `BINANCE_REST_BASE_URL`                            | `https://api.binance.com` | REST host; the path is `/api/v3/klines`       |
+| `BINANCE_REST_BASE_URL`                            | from `binance.market`     | Override of the REST host (same market)       |
+| `warmup.klines-path`                               | from `binance.market`     | Override of the klines path                   |
 | `warmup.batch-size`                                | `1000`                    | Rows per request                              |
-| `WARMUP_REQUEST_DELAY_MS`                          | `100`                     | Delay between pages                           |
+| `WARMUP_REQUEST_DELAY_MS`                          | `150`                     | Delay between any two REST requests           |
+| `WARMUP_MAX_ATTEMPTS`                              | `5`                       | Attempts per request before giving up         |
+| `WARMUP_RETRY_DELAY_MS`                            | `1000`                    | First retry delay; doubles, at most 30 s      |
+| `WARMUP_MAX_RETRY_AFTER_MS`                        | `300000`                  | A longer `Retry-After` fails the request      |
+| `WARMUP_CLOSE_MARGIN_MS`                           | `2000`                    | Age a REST candle's close needs to count      |
 
 Warmup records carry an `X-Warmup` header, and the first of each symbol and interval also
-`X-Warmup-Reset`. The still-open candle is skipped.
+`X-Warmup-Reset`. The still-open candle is skipped, as is one that closed within the close
+margin; the gap backfill fetches that one once the margin has passed.
+
+Network errors, HTTP 5xx and HTTP 429 (waiting at least `Retry-After`) are retried; HTTP 418
+(IP ban) and other 4xx fail at once. A `Retry-After` above the cap fails warmup; the gap backfill
+logs it and waits the whole requested time before its next request, holding candles back meanwhile. The REST settings also apply to the gap backfill.
+A failed startup logs the error and exits with status 1.
 
 ### Kafka
 
@@ -197,7 +231,7 @@ The application exposes the following metrics at `http://localhost:8085/metrics`
    Failed sends are logged and counted, not retried at this layer (Kafka's built-in
    idempotent producer handles transient failures).
 
-7. **Closed-candle filtering** — Binance pushes kline updates every ~2 seconds. With
+7. **Closed-candle filtering** — Binance pushes kline updates several times a second. With
    `kline-closed-only = true`, only the final candle is sent to Kafka, dramatically
    reducing message volume while preserving all OHLCV data.
 
@@ -210,10 +244,14 @@ The application exposes the following metrics at `http://localhost:8085/metrics`
 src/main/kotlin/com/stitch80/
 ├── Main.kt                          # Entry point, wiring, shutdown hook
 ├── config/
-│   └── AppConfig.kt                 # Typesafe Config parsing (HOCON → data classes)
+│   ├── AppConfig.kt                 # Typesafe Config parsing (HOCON → data classes)
+│   └── Market.kt                    # Spot / USDT-M futures endpoints
 ├── kafka/
 │   ├── KafkaAvroProducer.kt         # Kafka producer with Avro serialization
 │   └── KafkaTopicManager.kt         # Auto-creates missing topics on startup
+├── kline/
+│   ├── KlineBackfill.kt             # Fetches candles missed while disconnected
+│   └── KlineSequencer.kt            # Publishes each closed candle once, in order
 ├── metrics/
 │   ├── AppMetrics.kt                # Micrometer registry + JVM/app counters
 │   └── MetricsServer.kt             # Embedded HTTP server for /metrics endpoint
@@ -223,7 +261,8 @@ src/main/kotlin/com/stitch80/
 │   ├── TradeAvroMapper.kt           # BinanceTradeEvent → Avro GenericRecord
 │   └── KlineAvroMapper.kt           # BinanceKlineEvent → Avro GenericRecord
 ├── warmup/
-│   ├── BinanceRestClient.kt         # Paginated REST kline fetch
+│   ├── BinanceRestClient.kt         # Paginated REST kline fetch with retries
+│   ├── BinanceRestException.kt      # Failed request: retryable, rate limited
 │   ├── KlineRestResponse.kt         # REST kline row
 │   └── WarmupService.kt             # Publishes history before streaming
 └── websocket/
@@ -237,14 +276,49 @@ src/main/resources/
     └── KlineEvent.avsc              # Avro schema for kline events
 ```
 
+## Switching markets
+
+Spot and futures use the same topics, keys and schema, so nothing downstream can tell them apart.
+The default is `usdm-futures`: upgrading a spot deployment without setting `BINANCE_MARKET=spot`
+**is** a switch. The processing core finds its spot-built state, skips the futures warmup and feeds
+futures candles into spot-built indicators, without logging anything. The producer logs the active
+market and its URLs at `WARN` on startup.
+
+To switch deliberately:
+
+1. Stop the producer and the processing core.
+2. Delete the `raw.binance.klines.*` topics, and `raw.binance.trades.*` if trades are enabled; the
+   producer recreates them. On the
+   [devops](https://github.com/stitch80-trading-system/devops) development stack, per topic:
+
+   ```bash
+   docker exec kafka-connect kafka-topics --bootstrap-server kafka-1:9090 --delete --topic raw.binance.klines.btcusdt.1h
+   ```
+
+3. Clear the processing core's **real-time** state: its `indicator-state` store under
+   `KAFKA_STATE_DIR` (default `/tmp/kafka-streams`) and the
+   `<application id>-indicator-state-changelog` topic (application id
+   `trading-data-processing-core` by default). The same application holds the backtest store,
+   `indicator-state-backtest`, and its changelog; leave those, so do not wipe everything belonging to
+   the application. The real-time store is shared with other exchanges' series, which must be
+   warmed up again as well. How to remove the local store depends on the deployment.
+4. Deal with the Binance rows already in `enriched_klines`: they are keyed by symbol, interval and
+   open time, so warmup overwrites at most the period it covers and older spot rows remain. Delete
+   or archive them as your database setup requires.
+5. Start the processing core, then the producer with warmup enabled.
+
 ## Known limitations
 
-- The WebSocket and the warmup use Binance **spot** endpoints, while the
-  [historical loader](https://github.com/stitch80-trading-system/binance-historical-data-loader)
-  uses USDT-M **futures**. Spot and perpetual prices differ, so backfilled and live data are
-  not the same instrument.
-- Candles that close while the WebSocket is disconnected are not backfilled on reconnect.
-- A failed warmup request aborts startup; there is no retry.
+- With `binance.kline-closed-only = false` the processing core computes each candle twice: it
+  buffers the open updates, handles the closed record directly, and then handles the buffered
+  copy again when the next candle starts. After a reconnect in the middle of a candle, that second
+  pass can use stale partial values. Keep the default when it is the consumer.
+- Candles that close while the producer process is down never reach a processing core that already
+  has state: on restart they are sent only as `X-Warmup` records, which it skips when state exists,
+  and the backfill starts after them. The same applies to a warmup that fails partway and is
+  restarted. The producer also does not remember across restarts what it has published.
+- A closed candle counts as published once it is handed to the Kafka producer. If Kafka then
+  fails to deliver it, the failure is logged and counted, but the candle is not fetched again.
 
 ## License
 
