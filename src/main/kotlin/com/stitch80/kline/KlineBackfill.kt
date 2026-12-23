@@ -93,7 +93,7 @@ class KlineBackfill(
                 awaitBoundary(interval)
                 // Published like a closed stream candle (isClosed = true, no warmup headers): the
                 // processing core handles such a record at once, whereas it keeps an open one
-                // buffered until a record with another open time arrives
+                // buffered until a record with a later open time arrives
                 restClient.fetchKlines(symbol, interval, upTo + 1, clock.millis()).collect { kline ->
                     val record = klineAvroMapper.toGenericRecord(kline, symbol, interval, clock.millis())
                     if (sequencer.publishClosed(symbol, interval, kline.openTime, record)) count++

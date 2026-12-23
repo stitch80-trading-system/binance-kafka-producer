@@ -11,10 +11,11 @@ private val logger = KotlinLogging.logger {}
 /**
  * The single path for klines into Kafka, shared by warmup, gap backfill and the stream.
  *
- * Downstream indicators keep running state and do not deduplicate, so for each symbol and
- * interval a candle is published only if it opened after the last closed candle already
- * published. While a series is waiting for a gap backfill, closed stream candles are held
- * back so that they cannot overtake the candles still being fetched over REST.
+ * Downstream indicators keep running state, so for each symbol and interval a candle is
+ * published only if it opened after the last closed candle already published: within a run of
+ * the process each closed candle is published once and in order. The processing core
+ * additionally drops stale records. While a series is waiting for a gap backfill, closed stream
+ * candles are held back so that they cannot overtake the candles still being fetched over REST.
  */
 class KlineSequencer(
     private val kafkaConfig: KafkaConfig,

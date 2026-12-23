@@ -280,9 +280,10 @@ src/main/resources/
 
 Spot and futures use the same topics, keys and schema, so nothing downstream can tell them apart.
 The default is `usdm-futures`: upgrading a spot deployment without setting `BINANCE_MARKET=spot`
-**is** a switch. The processing core finds its spot-built state, skips the futures warmup and feeds
-futures candles into spot-built indicators, without logging anything. The producer logs the active
-market and its URLs at `WARN` on startup.
+**is** a switch. The processing core keeps its spot-built state, drops the futures warmup candles up
+to its last processed one as stale (logging only that it dropped records) and processes the newer
+ones, so the indicators stay built on spot history. The producer logs the active market and its URLs
+at `WARN` on startup.
 
 To switch deliberately:
 
@@ -309,14 +310,13 @@ To switch deliberately:
 
 ## Known limitations
 
-- With `binance.kline-closed-only = false` the processing core computes each candle twice: it
-  buffers the open updates, handles the closed record directly, and then handles the buffered
-  copy again when the next candle starts. After a reconnect in the middle of a candle, that second
-  pass can use stale partial values. Keep the default when it is the consumer.
-- Candles that close while the producer process is down never reach a processing core that already
-  has state: on restart they are sent only as `X-Warmup` records, which it skips when state exists,
-  and the backfill starts after them. The same applies to a warmup that fails partway and is
-  restarted. The producer also does not remember across restarts what it has published.
+- The producer does not remember across restarts what it has published, so candles that close while
+  the process is down are sent only as `X-Warmup` records. A processing core with state processes
+  those newer than its last processed candle, so catch-up reaches only as far back as
+  `WARMUP_START_OFFSET`; a longer outage leaves a gap, which the core logs as a warning. With
+  `WARMUP_ENABLED=false` they are not published, and with `binance.kline-closed-only = false` a
+  candle left buffered in the core at shutdown can then be closed with its partial values by the
+  next candle.
 - A closed candle counts as published once it is handed to the Kafka producer. If Kafka then
   fails to deliver it, the failure is logged and counted, but the candle is not fetched again.
 

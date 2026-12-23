@@ -25,7 +25,7 @@ private val logger = KotlinLogging.logger {}
  *
  * Records are published to the same `raw.binance.klines.<symbol>.<interval>`
  * topics used by the WebSocket flow. The processing-core's signal age guard
- * (maxSignalAgeMs) ensures these historical records don't generate live signals.
+ * (maxSignalAgeMs) keeps signals of candles older than that limit from being forwarded.
  *
  * Warmup runs synchronously — it completes and flushes before the WebSocket connects.
  * Candles that close between warmup and the connection are fetched by the gap backfill.
