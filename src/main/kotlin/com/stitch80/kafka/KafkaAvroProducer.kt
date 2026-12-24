@@ -7,6 +7,7 @@ import io.confluent.kafka.serializers.KafkaAvroSerializerConfig
 import mu.KotlinLogging
 import org.apache.avro.generic.GenericRecord
 import org.apache.kafka.clients.producer.KafkaProducer
+import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.clients.producer.RecordMetadata
@@ -27,40 +28,40 @@ import java.util.concurrent.atomic.AtomicLong
 class KafkaAvroProducer(
     private val config: KafkaConfig,
     private val metrics: AppMetrics,
+    private val producer: Producer<String, GenericRecord> = createProducer(config),
 ) : AutoCloseable {
 
     companion object {
         private val logger = KotlinLogging.logger {}
+
+        private fun createProducer(config: KafkaConfig): Producer<String, GenericRecord> {
+            val props = Properties().apply {
+                put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers)
+                put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer::class.java.name)
+                put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer::class.java.name)
+                put(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, config.schemaRegistryUrl)
+
+                // Durability & batching settings from config
+                put(ProducerConfig.ACKS_CONFIG, config.acks)
+                put(ProducerConfig.RETRIES_CONFIG, config.retries)
+                put(ProducerConfig.LINGER_MS_CONFIG, config.lingerMs)
+                put(ProducerConfig.BATCH_SIZE_CONFIG, config.batchSize)
+                put(ProducerConfig.COMPRESSION_TYPE_CONFIG, config.compressionType)
+
+                // Idempotent producer — prevents duplicates on retries
+                put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true)
+            }
+
+            logger.info {
+                "Kafka producer initialized — broker: ${config.bootstrapServers}, " +
+                        "trade prefix: ${config.tradeTopicPrefix}, kline prefix: ${config.klineTopicPrefix}"
+            }
+            return KafkaProducer(props)
+        }
     }
 
-    private val producer: KafkaProducer<String, GenericRecord>
     private val sentCount = AtomicLong(0)
     private val failedCount = AtomicLong(0)
-
-    init {
-        val props = Properties().apply {
-            put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers)
-            put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer::class.java.name)
-            put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer::class.java.name)
-            put(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, config.schemaRegistryUrl)
-
-            // Durability & batching settings from config
-            put(ProducerConfig.ACKS_CONFIG, config.acks)
-            put(ProducerConfig.RETRIES_CONFIG, config.retries)
-            put(ProducerConfig.LINGER_MS_CONFIG, config.lingerMs)
-            put(ProducerConfig.BATCH_SIZE_CONFIG, config.batchSize)
-            put(ProducerConfig.COMPRESSION_TYPE_CONFIG, config.compressionType)
-
-            // Idempotent producer — prevents duplicates on retries
-            put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true)
-        }
-
-        producer = KafkaProducer(props)
-        logger.info {
-            "Kafka producer initialized — broker: ${config.bootstrapServers}, " +
-                    "trade prefix: ${config.tradeTopicPrefix}, kline prefix: ${config.klineTopicPrefix}"
-        }
-    }
 
     /**
      * Sends a record to the given topic asynchronously.

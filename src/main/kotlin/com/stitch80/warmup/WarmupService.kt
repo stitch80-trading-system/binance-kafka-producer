@@ -3,13 +3,13 @@ package com.stitch80.warmup
 import com.stitch80.config.KafkaConfig
 import com.stitch80.config.WarmupConfig
 import com.stitch80.kafka.KafkaAvroProducer
+import com.stitch80.kline.KlineSequencer
 import com.stitch80.metrics.AppMetrics
 import com.stitch80.serialization.KlineAvroMapper
 import kotlinx.coroutines.runBlocking
 import mu.KotlinLogging
-import org.apache.avro.generic.GenericData
-import org.apache.avro.generic.GenericRecord
 import org.apache.kafka.common.header.internals.RecordHeaders
+import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -25,17 +25,19 @@ private val logger = KotlinLogging.logger {}
  *
  * Records are published to the same `raw.binance.klines.<symbol>.<interval>`
  * topics used by the WebSocket flow. The processing-core's signal age guard
- * (maxSignalAgeMs) ensures these historical records don't generate live signals.
+ * (maxSignalAgeMs) keeps signals of candles older than that limit from being forwarded.
  *
- * Warmup runs synchronously — it completes and flushes before the WebSocket connects,
- * guaranteeing chronological order within each topic partition.
+ * Warmup runs synchronously — it completes and flushes before the WebSocket connects.
+ * Candles that close between warmup and the connection are fetched by the gap backfill.
  */
 class WarmupService(
     private val warmupConfig: WarmupConfig,
     private val kafkaConfig: KafkaConfig,
     private val kafkaProducer: KafkaAvroProducer,
+    private val sequencer: KlineSequencer,
     private val klineAvroMapper: KlineAvroMapper,
     private val metrics: AppMetrics,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     private val restClient = BinanceRestClient(warmupConfig)
 
@@ -48,7 +50,7 @@ class WarmupService(
      */
     fun execute(symbols: List<String>, intervals: List<String>) {
         val startTime = parseStartOffset(warmupConfig.startOffset)
-        val endTime = System.currentTimeMillis()
+        val endTime = clock.millis()
 
         logger.info {
             "Warmup starting — ${symbols.size} symbols × ${intervals.size} intervals, " +
@@ -65,7 +67,7 @@ class WarmupService(
 
                 runBlocking {
                     restClient.fetchKlines(symbol, interval, startTime, endTime).collect { kline ->
-                        val avroRecord = toAvroRecord(kline, symbol, interval)
+                        val avroRecord = klineAvroMapper.toGenericRecord(kline, symbol, interval, clock.millis())
 
                         // Tag ALL warmup candles with X-Warmup header so the processor
                         // can distinguish them from live candles. The first candle of each
@@ -79,8 +81,7 @@ class WarmupService(
                             }
                         }
 
-                        kafkaProducer.send(topic, symbol.uppercase(), avroRecord, headers)
-                        count++
+                        if (sequencer.publishClosed(symbol, interval, kline.openTime, avroRecord, headers)) count++
                     }
                 }
 
@@ -93,31 +94,6 @@ class WarmupService(
         kafkaProducer.flush()
 
         logger.info { "Warmup complete — $totalRecords total records published and flushed" }
-    }
-
-    /**
-     * Converts a REST API kline response to an Avro GenericRecord
-     * matching the KlineEvent schema used by the WebSocket flow.
-     */
-    private fun toAvroRecord(kline: KlineRestResponse, symbol: String, interval: String): GenericRecord {
-        return GenericData.Record(klineAvroMapper.schema).apply {
-            put("symbol", symbol.uppercase())
-            put("eventTime", kline.closeTime)       // No WebSocket event time for REST data; use closeTime
-            put("interval", interval)
-            put("openTime", kline.openTime)
-            put("closeTime", kline.closeTime)
-            put("open", kline.open)
-            put("high", kline.high)
-            put("low", kline.low)
-            put("close", kline.close)
-            put("baseVolume", kline.baseVolume)
-            put("quoteVolume", kline.quoteVolume)
-            put("numberOfTrades", kline.numberOfTrades)
-            put("isClosed", true)                    // All historical candles are closed
-            put("takerBuyBaseVolume", kline.takerBuyBaseVolume)
-            put("takerBuyQuoteVolume", kline.takerBuyQuoteVolume)
-            put("ingestionTime", System.currentTimeMillis())
-        }
     }
 
     companion object {

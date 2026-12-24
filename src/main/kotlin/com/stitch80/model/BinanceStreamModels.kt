@@ -13,6 +13,13 @@ data class BinanceTradeStreamMessage(
     val data: BinanceTradeEvent,
 )
 
+/** Combined stream wrapper for USDT-M futures aggregate trade events. */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class BinanceAggTradeStreamMessage(
+    val stream: String,
+    val data: BinanceAggTradeEvent,
+)
+
 /**
  * Binance combined stream wrapper for kline events.
  * Combined streams send messages in the format: { "stream": "btcusdt@kline_1m", "data": { ... } }
@@ -24,8 +31,8 @@ data class BinanceKlineStreamMessage(
 )
 
 /**
- * Maps to Binance's raw trade event JSON.
- * Docs: https://binance-docs.github.io/apidocs/spot/en/#trade-streams
+ * Maps to Binance's spot raw trade event JSON.
+ * Docs: https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams
  *
  * Example payload:
  * {
@@ -57,8 +64,48 @@ data class BinanceTradeEvent(
 )
 
 /**
+ * USDT-M futures aggregate trade: fills with the same price and taking side, aggregated
+ * every 100 ms.
+ * Docs: https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Aggregate-Trade-Streams
+ *
+ * Example payload:
+ * { "e": "aggTrade", "E": 123456789, "s": "BTCUSDT", "a": 5933014, "p": "0.001",
+ *   "q": "100", "nq": "100", "f": 100, "l": 105, "T": 123456785, "m": true }
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class BinanceAggTradeEvent(
+    @JsonProperty("e") val eventType: String,    // "aggTrade"
+    @JsonProperty("E") val eventTime: Long,      // Event time (ms)
+    @JsonProperty("s") val symbol: String,        // "BTCUSDT"
+    @JsonProperty("a") val aggregateTradeId: Long,
+    @JsonProperty("p") val price: String,
+    @JsonProperty("q") val quantity: String,
+    @JsonProperty("T") val tradeTime: Long,       // Trade time (ms)
+    @JsonProperty("m") val isBuyerMaker: Boolean,
+) {
+    /** An aggregate trade carries no order IDs, so both are reported as [UNKNOWN_ORDER_ID]. */
+    fun toTradeEvent() = BinanceTradeEvent(
+        eventType = eventType,
+        eventTime = eventTime,
+        symbol = symbol,
+        tradeId = aggregateTradeId,
+        price = price,
+        quantity = quantity,
+        buyerOrderId = UNKNOWN_ORDER_ID,
+        sellerOrderId = UNKNOWN_ORDER_ID,
+        tradeTime = tradeTime,
+        isBuyerMaker = isBuyerMaker,
+    )
+
+    companion object {
+        const val UNKNOWN_ORDER_ID = -1L
+    }
+}
+
+/**
  * Maps to Binance's kline/candlestick event JSON.
- * Docs: https://binance-docs.github.io/apidocs/spot/en/#kline-candlestick-streams
+ * Spot and USDT-M futures use the same field names.
+ * Docs: https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Kline-Candlestick-Streams
  *
  * Example payload:
  * {
